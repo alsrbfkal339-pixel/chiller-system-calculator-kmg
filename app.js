@@ -127,6 +127,19 @@ function drawChart(cp,x,r){const prop=(o,a,v,b,w)=>cp.PropsSI(o,a,v,b,w,x.fluid)
 const units={압력:{bar:1,psi:.0689476,kPa:.01,MPa:10},체적:{L:1,'m³':1000,'US gal':3.78541},유량:{'L/min':1,'US GPM':3.78541,'m³/h':1000/60},냉동능력:{kW:1,'RT (US)':3.51685,'JRT (Japan)':3.861,'kcal/h':.001163},속도:{'m/s':1,'km/h':1/3.6,'ft/s':.3048},동점성계수:{cSt:1,'m²/s':1e6,St:100},역학점성계수:{cP:1,'Pa·s':1000,P:100}};
 function showUnit(){$('#workspace').innerHTML=head('단위 변환기','압력·체적·유량·냉동능력·속도·점성계수를 변환합니다.')+`<div class="layout"><div>${card('01','변환할 값',select('uType','변환 항목',Object.keys(units),'압력')+`<div class="grid" style="margin-top:20px">${field('uValue','입력값',1)}${select('uFrom','기준 단위',Object.keys(units.압력),'bar')}</div>`)}</div><div>${card('↔','변환 결과','<div id="uResults"></div>')}</div></div>`;const calc=()=>safe(()=>{$('#uResults').replaceChildren();const n=val('uValue');let group=units[str('uType')],base=n*group[str('uFrom')];$('#uResults').innerHTML=Object.entries(group).map(([u,f])=>detail(u,Math.abs(base/f)<.0001&&base!==0?(base/f).toExponential(6):fmt(base/f,6))).join('');});wire('uType','change',()=>{$('#uFrom').innerHTML=opt(Object.keys(units[str('uType')]));calc();});wire('uFrom','change',calc);wire('uValue','input',calc);calc();}
 function blobDownload(name,data,type){const url=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-function download(name,heads,rows){blobDownload(name,'\ufeff'+[heads,...rows].map(row=>row.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n'),'text/csv;charset=utf-8');}
+const csvNumber = new Intl.NumberFormat('en-US', {
+  useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2
+});
+function csvCell(value, column) {
+  // Column zero holds row numbers, cycle state IDs or labels, never a measurement.
+  const formatted = column !== 0 && typeof value === 'number'
+    ? csvNumber.format(value).replace(/^-0\.00$/, '0.00')
+    : String(value);
+  return '"' + formatted.replaceAll('"', '""') + '"';
+}
+function download(name, heads, rows) {
+  const csv = [heads, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n');
+  blobDownload(name, '\ufeff' + csv, 'text/csv;charset=utf-8');
+}
 const savedForms={};function render(){window.scrollTo(0,0);({dp:showDP,vol:showVol,ph:showPH,unit:showUnit}[tab])();if(savedForms[tab]){for(const [id,v]of Object.entries(savedForms[tab])){const el=$('#'+id);if(!el)continue;if(el.type==='checkbox')el.checked=v;else el.value=v;}if(tab==='dp'){for(const id of ['dType','dCustom','dManual','dpSF'])$('#'+id).dispatchEvent(new Event('change'));if(savedForms.dp.dSize)$('#dSize').value=savedForms.dp.dSize;$('#dSize').dispatchEvent(new Event('change'));renderDP();}if(tab==='vol'){for(const id of ['vType','vCustom','vManual'])$('#'+id).dispatchEvent(new Event('change'));if(savedForms.vol.vSize)$('#vSize').value=savedForms.vol.vSize;$('#vSize').dispatchEvent(new Event('change'));renderVol();}if(tab==='unit'){$('#uType').dispatchEvent(new Event('change'));$('#uFrom').value=savedForms.unit.uFrom;$('#uValue').dispatchEvent(new Event('input'));}}}
 $$('[data-tab]').forEach(b=>b.onclick=()=>{savedForms[tab]=Object.fromEntries($$('#workspace input,#workspace select').map(el=>[el.id,el.type==='checkbox'?el.checked:el.value]));tab=b.dataset.tab;$$('[data-tab]').forEach(el=>el.classList.toggle('active',el===b));render();});render();
