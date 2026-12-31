@@ -1,6 +1,6 @@
 import {iir} from './iir.js';
 import {blend} from './blends.js';
-import {PIPE_ID_DATA as pipes,VOLUME_PIPE_ID_DATA as vpipes,fluid_options as fluids,refrigerant_options as refs} from './data.js';
+import {PIPE_ID_DATA as pipes,VOLUME_PIPE_ID_DATA as vpipes,fluid_options as fluids,refrigerant_options as refs,mixtureVersions} from './data.js?v=3c0c95f-1';
 import {properties,pressure,volume,cycle} from './model.js?v=7b14769-1';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)], str=id=>$('#'+id).value, chk=id=>$('#'+id).checked;
 function val(id) {
@@ -103,13 +103,33 @@ async function calcPH() {
   $('#error').replaceChildren();
   $('#phResults').replaceChildren();
   try {
-    const x={fluid:str('phFluid'),evap:val('phEvap'),cond:val('phCond'),sh:val('phSH'),sc:val('phSC'),eta:val('phEta'),capacity:val('phCap')};const mix=['R448A','R449A'].includes(x.fluid);
-    const raw = mix
-      ? blend(await (await fetch('./'+x.fluid+'.json', {signal:request.signal})).json())
-      : await loadCP();
+    const x={fluid:str('phFluid'),evap:val('phEvap'),cond:val('phCond'),sh:val('phSH'),sc:val('phSC'),eta:val('phEta'),capacity:val('phCap')};
+    const mix = mixtureVersions[x.fluid];
+    let raw;
+    if (mix) {
+      const response = await fetch('./'+x.fluid+'.json', {signal:request.signal});
+      if (!response.ok) throw Error(x.fluid+' 물성표를 불러오지 못했습니다. 다시 계산하세요.');
+      raw = blend(await response.json());
+    } else {
+      raw = await loadCP();
+    }
     if (!current()) return;
     const cp = iir(raw,x.fluid);
-$('#engine').textContent=mix?'CoolProp 8.1.0 · HEOS 보간 DB · 0.4~30 bar(a) · 과냉 40 K / 과열 180 K 이내 · 포화선은 30 bar까지 표시':'CoolProp 8.0.0 · 물성 엔진 준비 완료';const r=cycle(cp,x);$('#phResults').innerHTML=`<section class="card"><div class="cardhead">열교환기 필요 용량</div><div class="body"><div class="dutygrid"><div class="kpi"><small>증발기 필요 냉각능력</small><strong>${fmt(r.evaporatorKW,2)} kW</strong></div><div class="kpi"><small>응축기 필요 방열능력</small><strong>${fmt(r.condenserKW,2)} kW</strong></div></div><p class="subtle">증발기 부하는 입력한 목표 냉동능력과 같습니다. 응축기 부하는 여기에 냉매에 전달된 압축동력을 더한 값입니다. 두 값 모두 설계 여유율 적용 전입니다.</p></div></section><div class="kpis"><div class="kpi"><small>성적 계수 · COP</small><strong>${fmt(r.cop,2)}</strong></div><div class="kpi"><small>냉매 순환량 · kg/s</small><strong>${fmt(r.mass,4)}</strong><small>${fmt(r.mass*3600,1)} kg/h</small></div><div class="kpi"><small>팽창밸브 전후 차압 · bar</small><strong>${fmt(r.valve,2)}</strong></div></div><section class="card"><div class="cardhead">냉동 사이클 상태점 <span class="pill">${x.fluid}</span><button class="btn" id="csvPH">CSV 내보내기</button></div>${table(['지점','상태','압력 bar(a)','온도 °C','엔탈피 (IIR) kJ/kg'],['압축기 흡입','압축기 토출','응축기 출구','팽창밸브 출구'].map((s,i)=>`<tr><td>${i+1}</td><td>${s}</td><td>${fmt((i===1||i===2?r.pc:r.pe)/1e5,2)}</td><td>${fmt(r['T'+(i+1)],2)}</td><td>${fmt(r['h'+(i+1)]/1000,2)}</td></tr>`).join(''))}</section><section class="card"><div class="cardhead">${x.fluid} P-h Diagram<span class="pill">${x.capacity} kW</span><button class="btn" id="svgPH">SVG 저장</button></div><div class="body" id="chart"></div></section>`;drawChart(cp,x,r);wire('csvPH','click',()=>download('cycle.csv',['상태점','압력 bar(a)','온도 C','엔탈피 (IIR) kJ/kg'],[1,2,3,4].map(i=>[i,(i===2||i===3?r.pc:r.pe)/1e5,r['T'+i],r['h'+i]/1000]).concat([[],['열교환기','필요 용량 (kW)'],['증발기 필요 냉각능력',r.evaporatorKW],['응축기 필요 방열능력',r.condenserKW]])));wire('svgPH','click',()=>blobDownload('ph-diagram.svg',$('#chart').innerHTML,'image/svg+xml'));
+    if (mix) {
+      const first = raw.rows[0], last = raw.rows.at(-1);
+      const range = (end) => {
+        const min = Math.ceil((first[1].at(end)[1]-273.15)*10)/10;
+        const max = Math.floor((last[1].at(end)[1]-273.15)*10)/10;
+        return min+'~'+max+'°C';
+      };
+      const limits = '증발 이슬점 '+range(-1)+' · 응축 기포점 '+range(0);
+      $('#engine').textContent = 'CoolProp '+mix+' · HEOS 보간 DB · 포화선 '+first[0]/1e5+'~'+last[0]/1e5+' bar(a) · '+limits+' · 과냉 40 K / 과열 180 K 이내';
+      const outside = (t,end) => t+273.15<first[1].at(end)[1] || t+273.15>last[1].at(end)[1];
+      if (outside(x.evap,-1) || outside(x.cond,0)) throw Error(x.fluid+' 물성표 범위를 확인하세요. '+limits);
+    } else {
+      $('#engine').textContent = 'CoolProp 8.0.0 · 물성 엔진 준비 완료';
+    }
+    const r=cycle(cp,x);$('#phResults').innerHTML=`<section class="card"><div class="cardhead">열교환기 필요 용량</div><div class="body"><div class="dutygrid"><div class="kpi"><small>증발기 필요 냉각능력</small><strong>${fmt(r.evaporatorKW,2)} kW</strong></div><div class="kpi"><small>응축기 필요 방열능력</small><strong>${fmt(r.condenserKW,2)} kW</strong></div></div><p class="subtle">증발기 부하는 입력한 목표 냉동능력과 같습니다. 응축기 부하는 여기에 냉매에 전달된 압축동력을 더한 값입니다. 두 값 모두 설계 여유율 적용 전입니다.</p></div></section><div class="kpis"><div class="kpi"><small>성적 계수 · COP</small><strong>${fmt(r.cop,2)}</strong></div><div class="kpi"><small>냉매 순환량 · kg/s</small><strong>${fmt(r.mass,4)}</strong><small>${fmt(r.mass*3600,1)} kg/h</small></div><div class="kpi"><small>팽창밸브 전후 차압 · bar</small><strong>${fmt(r.valve,2)}</strong></div></div><section class="card"><div class="cardhead">냉동 사이클 상태점 <span class="pill">${x.fluid}</span><button class="btn" id="csvPH">CSV 내보내기</button></div>${table(['지점','상태','압력 bar(a)','온도 °C','엔탈피 (IIR) kJ/kg'],['압축기 흡입','압축기 토출','응축기 출구','팽창밸브 출구'].map((s,i)=>`<tr><td>${i+1}</td><td>${s}</td><td>${fmt((i===1||i===2?r.pc:r.pe)/1e5,2)}</td><td>${fmt(r['T'+(i+1)],2)}</td><td>${fmt(r['h'+(i+1)]/1000,2)}</td></tr>`).join(''))}</section><section class="card"><div class="cardhead">${x.fluid} P-h Diagram<span class="pill">${x.capacity} kW</span><button class="btn" id="svgPH">SVG 저장</button></div><div class="body" id="chart"></div></section>`;drawChart(cp,x,r);wire('csvPH','click',()=>download('cycle.csv',['상태점','압력 bar(a)','온도 C','엔탈피 (IIR) kJ/kg'],[1,2,3,4].map(i=>[i,(i===2||i===3?r.pc:r.pe)/1e5,r['T'+i],r['h'+i]/1000]).concat([[],['열교환기','필요 용량 (kW)'],['증발기 필요 냉각능력',r.evaporatorKW],['응축기 필요 방열능력',r.condenserKW]])));wire('svgPH','click',()=>blobDownload('ph-diagram.svg',$('#chart').innerHTML,'image/svg+xml'));
   } catch(e) {
     if (current()) {
       $('#engine').textContent = '계산을 완료하지 못했습니다.';
